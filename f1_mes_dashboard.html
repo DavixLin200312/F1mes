@@ -1,0 +1,2368 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>F1 MES · Live Pit Wall</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  /* ============== TOKENS ============== */
+  :root {
+    --bg:          #0a0a0c;
+    --bg-panel:    #13131a;
+    --bg-panel-2:  #1a1a24;
+    --line:        #2a2a38;
+    --line-bright: #3a3a4a;
+    --text:        #e8e8ee;
+    --text-dim:    #8a8a9a;
+    --text-mute:   #5a5a6a;
+    --f1:          #e10600;
+    --f1-bright:   #ff1a1a;
+    --green:       #00d26a;
+    --yellow:      #ffb800;
+    --cyan:        #00c8ff;
+    --purple:      #a855f7;
+
+    /* 官方 F1 輪胎顏色 */
+    --tire-soft:   #e10600;
+    --tire-medium: #ffb800;
+    --tire-hard:   #e8e8ee;
+    --tire-inter:  #43b02a;
+    --tire-wet:    #005aff;
+
+    --display:     'Rajdhani', sans-serif;
+    --mono:        'JetBrains Mono', monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--display);
+    font-weight: 500;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanline + grid overlay */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(90deg, rgba(255,255,255,0.015) 1px, transparent 1px),
+      linear-gradient(rgba(255,255,255,0.015) 1px, transparent 1px);
+    background-size: 60px 60px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background: radial-gradient(ellipse at top, rgba(225,6,0,0.08), transparent 60%);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  /* ============== HEADER ============== */
+  header {
+    position: sticky; top: 0; z-index: 100;
+    background: rgba(10,10,12,0.92);
+    backdrop-filter: blur(16px);
+    border-bottom: 1px solid var(--line);
+  }
+  .header-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 28px; gap: 24px;
+  }
+  .logo {
+    display: flex; align-items: center; gap: 14px;
+    font-family: var(--display); font-weight: 700; font-size: 18px;
+    letter-spacing: 0.15em; text-transform: uppercase;
+  }
+  .logo-mark {
+    width: 36px; height: 36px;
+    background: var(--f1);
+    clip-path: polygon(0 0, 100% 0, 80% 100%, 0 100%);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--display); font-weight: 700;
+    font-size: 18px; color: #fff;
+    padding-right: 8px;
+  }
+  .logo-mark::after { content: 'F1'; }
+  .logo-text small {
+    display: block; font-size: 10px; font-weight: 500;
+    letter-spacing: 0.3em; color: var(--text-mute);
+    margin-top: 2px;
+  }
+
+  .live-indicator {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--text-dim);
+  }
+  .live-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 12px var(--green);
+    animation: pulse 1.5s ease-in-out infinite;
+  }
+  .live-dot.stale { background: var(--yellow); box-shadow: 0 0 12px var(--yellow); }
+  .live-dot.err   { background: var(--f1-bright); box-shadow: 0 0 12px var(--f1-bright); }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: 0.5; transform: scale(0.8); }
+  }
+
+  /* ============== NAV TABS ============== */
+  nav.tabs {
+    display: flex;
+    padding: 0 28px;
+    gap: 2px;
+    border-top: 1px solid var(--line);
+  }
+  nav.tabs button {
+    background: transparent;
+    border: none;
+    color: var(--text-mute);
+    padding: 14px 22px;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+    position: relative;
+    transition: color 0.2s;
+    display: flex; align-items: center; gap: 10px;
+  }
+  nav.tabs button:hover { color: var(--text); }
+  nav.tabs button.active {
+    color: var(--text);
+    background: linear-gradient(180deg, transparent, rgba(225,6,0,0.12));
+  }
+  nav.tabs button.active::after {
+    content: '';
+    position: absolute; bottom: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--f1);
+    box-shadow: 0 0 16px var(--f1);
+  }
+  nav.tabs button span.num {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-mute);
+  }
+
+  /* ============== MAIN ============== */
+  main {
+    padding: 28px;
+    position: relative; z-index: 2;
+    max-width: 1600px; margin: 0 auto;
+  }
+
+  .page { display: none; animation: fadeIn 0.4s ease-out; }
+  .page.active { display: block; }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ============== PAGE TITLE ============== */
+  .page-header {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .page-title {
+    font-family: var(--display); font-weight: 700;
+    font-size: 38px; letter-spacing: 0.02em;
+    line-height: 1;
+  }
+  .page-title em {
+    font-style: normal; color: var(--f1);
+  }
+  .page-sub {
+    font-family: var(--mono); font-size: 11px;
+    color: var(--text-mute); letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-top: 6px;
+  }
+  .page-meta {
+    font-family: var(--mono); font-size: 12px;
+    color: var(--text-dim);
+    text-align: right;
+  }
+  .page-meta strong { color: var(--text); }
+
+  /* ============== CARD ============== */
+  .card {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    padding: 20px;
+    position: relative;
+  }
+  .card::before {
+    content: ''; position: absolute;
+    top: -1px; left: -1px;
+    width: 12px; height: 12px;
+    border-top: 2px solid var(--f1);
+    border-left: 2px solid var(--f1);
+  }
+  .card-title {
+    font-family: var(--display);
+    font-size: 11px; font-weight: 600;
+    letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--text-mute);
+    margin-bottom: 14px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  /* ============== PAGE 1: OVERVIEW ============== */
+  .hero {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    padding: 28px 32px;
+    margin-bottom: 20px;
+    display: grid;
+    grid-template-columns: 1.5fr repeat(4, 1fr);
+    gap: 24px;
+    align-items: center;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::before {
+    content: ''; position: absolute;
+    top: 0; right: 0; bottom: 0;
+    width: 40%;
+    background: linear-gradient(-45deg, rgba(225,6,0,0.12), transparent 70%);
+    pointer-events: none;
+  }
+  .hero-title { position: relative; z-index: 2; }
+  .hero-title h2 {
+    font-size: 28px; font-weight: 700;
+    letter-spacing: 0.02em; line-height: 1.1;
+  }
+  .hero-title .round {
+    font-family: var(--mono); font-size: 11px;
+    color: var(--f1); letter-spacing: 0.3em;
+    margin-bottom: 6px;
+  }
+  .hero-stat { position: relative; z-index: 2; }
+  .hero-stat-label {
+    font-family: var(--mono); font-size: 10px;
+    color: var(--text-mute); letter-spacing: 0.2em;
+    text-transform: uppercase; margin-bottom: 4px;
+  }
+  .hero-stat-val {
+    font-family: var(--display); font-weight: 700;
+    font-size: 24px; letter-spacing: 0.02em;
+  }
+  .hero-stat-val small { font-size: 14px; color: var(--text-dim); }
+
+  .standings {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--display);
+  }
+  .standings thead th {
+    text-align: left;
+    padding: 14px 16px;
+    font-size: 10px; font-weight: 600;
+    letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--text-mute);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-panel-2);
+  }
+  .standings tbody tr {
+    border-bottom: 1px solid var(--line);
+    transition: background 0.15s;
+  }
+  .standings tbody tr:hover { background: var(--bg-panel-2); }
+  .standings tbody td {
+    padding: 14px 16px;
+    font-size: 14px;
+    font-family: var(--mono);
+  }
+  .standings .pos {
+    font-family: var(--display); font-weight: 700;
+    font-size: 18px; width: 60px;
+  }
+  .standings .pos.p1 { color: var(--yellow); }
+  .standings .pos.p2 { color: var(--text-dim); }
+  .standings .pos.p3 { color: #cd7f32; }
+  .standings .driver {
+    font-family: var(--display); font-weight: 600;
+    font-size: 15px;
+  }
+  .standings .delta.up   { color: var(--green); }
+  .standings .delta.down { color: var(--f1-bright); }
+  .standings .team-tag {
+    display: inline-block; padding: 2px 8px;
+    font-size: 10px; letter-spacing: 0.1em;
+    background: var(--bg-panel-2);
+    border-left: 3px solid var(--f1);
+  }
+  .ore-bar {
+    display: inline-block;
+    width: 80px; height: 6px;
+    background: var(--bg-panel-2);
+    position: relative; overflow: hidden;
+    vertical-align: middle; margin-right: 8px;
+  }
+  .ore-bar::before {
+    content: ''; position: absolute;
+    top: 0; left: 0; bottom: 0;
+    width: var(--w, 0%);
+    background: linear-gradient(90deg, var(--f1), var(--yellow));
+  }
+
+  /* ============== PAGE 2: TELEMETRY ============== */
+  .car-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+  }
+  .car-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    padding: 18px;
+    position: relative;
+    transition: border-color 0.2s;
+  }
+  .car-card.alarm {
+    border-color: var(--f1);
+    box-shadow: 0 0 24px rgba(225,6,0,0.3);
+    animation: alarmPulse 1.5s ease-in-out infinite;
+  }
+  @keyframes alarmPulse {
+    0%,100% { box-shadow: 0 0 24px rgba(225,6,0,0.3); }
+    50%     { box-shadow: 0 0 36px rgba(225,6,0,0.6); }
+  }
+  .car-card.pit { border-color: var(--yellow); }
+
+  .car-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 12px; margin-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .car-num {
+    font-family: var(--display); font-weight: 700;
+    font-size: 32px; line-height: 1;
+    color: var(--f1);
+  }
+  .car-driver {
+    font-family: var(--display); font-weight: 600;
+    font-size: 15px; line-height: 1.2;
+  }
+  .car-team {
+    font-family: var(--mono); font-size: 10px;
+    color: var(--text-mute); letter-spacing: 0.1em;
+    margin-top: 2px;
+  }
+  .car-status {
+    font-family: var(--mono); font-size: 10px;
+    padding: 4px 8px; letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+  .car-status.racing  { background: rgba(0,210,106,0.15); color: var(--green); }
+  .car-status.pitlane { background: rgba(255,184,0,0.15); color: var(--yellow); }
+  .car-status.retired { background: rgba(225,6,0,0.15); color: var(--f1-bright); }
+
+  .laptime {
+    font-family: var(--mono); font-weight: 700;
+    font-size: 36px; line-height: 1;
+    margin-bottom: 4px;
+    letter-spacing: -0.02em;
+  }
+  .lap-info {
+    font-family: var(--mono); font-size: 11px;
+    color: var(--text-mute); letter-spacing: 0.1em;
+    margin-bottom: 16px;
+  }
+
+  .metric-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .metric {
+    background: var(--bg-panel-2);
+    padding: 10px 12px;
+    border-left: 2px solid var(--line-bright);
+  }
+  .metric.warn { border-left-color: var(--yellow); }
+  .metric.crit { border-left-color: var(--f1-bright); }
+  .metric-label {
+    font-family: var(--mono); font-size: 9px;
+    color: var(--text-mute); letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+  .metric-value {
+    font-family: var(--mono); font-weight: 700;
+    font-size: 18px; margin-top: 2px;
+  }
+  .metric-value small { font-size: 11px; color: var(--text-dim); font-weight: 400; }
+
+  .bar {
+    margin-top: 10px; height: 4px;
+    background: var(--bg);
+    position: relative; overflow: hidden;
+  }
+  .bar::before {
+    content: ''; position: absolute; inset: 0 auto 0 0;
+    width: var(--w, 0%);
+    background: var(--cyan);
+    transition: width 0.6s ease;
+  }
+  .bar.warn::before { background: var(--yellow); }
+  .bar.crit::before { background: var(--f1-bright); }
+
+  .alarm-tag {
+    margin-top: 10px;
+    padding: 6px 10px;
+    background: rgba(225,6,0,0.15);
+    border: 1px solid var(--f1);
+    font-family: var(--mono); font-size: 11px;
+    color: var(--f1-bright);
+    letter-spacing: 0.1em;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .alarm-tag::before {
+    content: '●'; animation: pulse 1s infinite;
+  }
+
+  /* ============== PAGE 3: TRENDS ============== */
+  .chart-container {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    padding: 24px;
+    position: relative;
+  }
+  .chart-container::before {
+    content: ''; position: absolute;
+    top: -1px; left: -1px;
+    width: 12px; height: 12px;
+    border-top: 2px solid var(--f1);
+    border-left: 2px solid var(--f1);
+  }
+  .chart-wrap { height: 420px; position: relative; margin-top: 8px; }
+  .chart-controls {
+    display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;
+  }
+  .driver-chip {
+    padding: 6px 14px;
+    background: var(--bg-panel-2);
+    border: 1px solid var(--line);
+    font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.1em;
+    cursor: pointer;
+    transition: all 0.2s;
+    color: var(--text-dim);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .driver-chip .sw {
+    width: 10px; height: 10px;
+    background: var(--c, var(--f1));
+  }
+  .driver-chip.off { opacity: 0.35; }
+  .driver-chip:hover { color: var(--text); }
+
+  /* ============== PAGE 4: COMPONENTS & ALARMS ============== */
+  .two-col {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 20px;
+  }
+  @media (max-width: 1100px) {
+    .two-col { grid-template-columns: 1fr; }
+  }
+  .comp-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 12px;
+  }
+  .comp-item {
+    background: var(--bg-panel-2);
+    padding: 12px 14px;
+    border-left: 3px solid var(--line-bright);
+  }
+  .comp-item.warn { border-left-color: var(--yellow); }
+  .comp-item.crit { border-left-color: var(--f1-bright); }
+  .comp-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: 8px;
+  }
+  .comp-car {
+    font-family: var(--display); font-weight: 600;
+    font-size: 13px;
+  }
+  .comp-type {
+    font-family: var(--mono); font-size: 10px;
+    color: var(--text-mute); letter-spacing: 0.1em;
+  }
+  .comp-health {
+    font-family: var(--mono); font-weight: 700;
+    font-size: 20px;
+  }
+  .comp-health.warn { color: var(--yellow); }
+  .comp-health.crit { color: var(--f1-bright); }
+  .comp-bar {
+    margin-top: 8px; height: 3px;
+    background: var(--bg);
+    position: relative;
+  }
+  .comp-bar::before {
+    content: ''; position: absolute; inset: 0 auto 0 0;
+    width: var(--w, 0%);
+    background: var(--green);
+  }
+  .comp-bar.warn::before { background: var(--yellow); }
+  .comp-bar.crit::before { background: var(--f1-bright); }
+
+  .alarm-feed { display: flex; flex-direction: column; gap: 10px; }
+  .alarm-row {
+    background: var(--bg-panel-2);
+    padding: 14px 16px;
+    border-left: 3px solid var(--line-bright);
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 14px;
+    align-items: start;
+  }
+  .alarm-row.critical { border-left-color: var(--f1-bright); background: rgba(225,6,0,0.08); }
+  .alarm-row.warning  { border-left-color: var(--yellow); }
+  .alarm-row.info     { border-left-color: var(--cyan); }
+  .alarm-time {
+    font-family: var(--mono); font-size: 10px;
+    color: var(--text-mute);
+    line-height: 1.3;
+  }
+  .alarm-msg {
+    font-family: var(--display); font-size: 13px;
+    line-height: 1.4;
+  }
+  .alarm-msg strong {
+    display: block; font-size: 11px; font-weight: 600;
+    letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--text-mute); margin-bottom: 3px;
+  }
+  .alarm-level {
+    font-family: var(--mono); font-size: 10px;
+    padding: 3px 8px; letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .alarm-level.critical { background: var(--f1); color: #fff; }
+  .alarm-level.warning  { background: var(--yellow); color: #000; }
+  .alarm-level.info     { background: var(--cyan); color: #000; }
+
+  /* ============== STATES ============== */
+  .loading, .empty {
+    padding: 60px 20px; text-align: center;
+    font-family: var(--mono); font-size: 12px;
+    color: var(--text-mute); letter-spacing: 0.15em;
+  }
+  .loading::before {
+    content: ''; display: inline-block;
+    width: 14px; height: 14px; margin-right: 10px;
+    border: 2px solid var(--line);
+    border-top-color: var(--f1);
+    border-radius: 50%;
+    vertical-align: middle;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .err-banner {
+    background: rgba(225,6,0,0.1);
+    border: 1px solid var(--f1);
+    padding: 16px 20px;
+    margin-bottom: 20px;
+    font-family: var(--mono); font-size: 12px;
+    color: var(--f1-bright);
+  }
+
+  /* ============== CONFIG PANEL ============== */
+  .config {
+    position: fixed;
+    bottom: 20px; right: 20px;
+    z-index: 200;
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    padding: 16px;
+    max-width: 320px;
+    font-family: var(--mono); font-size: 11px;
+    display: none;
+  }
+  .config.open { display: block; }
+  .config label { display: block; margin-bottom: 6px; color: var(--text-dim); letter-spacing: 0.1em; text-transform: uppercase; font-size: 9px; }
+  .config input {
+    width: 100%; padding: 8px 10px;
+    background: var(--bg); border: 1px solid var(--line);
+    color: var(--text); font-family: var(--mono); font-size: 12px;
+    margin-bottom: 12px;
+  }
+  .config input:focus { outline: none; border-color: var(--f1); }
+  .config button {
+    padding: 8px 16px; background: var(--f1); color: #fff;
+    border: none; font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.15em; cursor: pointer;
+    text-transform: uppercase;
+  }
+  .config button:hover { background: var(--f1-bright); }
+  .config-toggle {
+    position: fixed; bottom: 20px; right: 20px;
+    width: 44px; height: 44px;
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    color: var(--text-dim);
+    cursor: pointer;
+    z-index: 199;
+    font-size: 16px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .config-toggle:hover { color: var(--f1); border-color: var(--f1); }
+  /* ============== PAGE 5: TIRE STRATEGY ============== */
+  .tire-hero {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .tire-kpi {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    padding: 18px 20px;
+    position: relative;
+  }
+  .tire-kpi::before {
+    content: ''; position: absolute;
+    top: -1px; left: -1px;
+    width: 12px; height: 12px;
+    border-top: 2px solid var(--f1);
+    border-left: 2px solid var(--f1);
+  }
+  .tire-kpi-label {
+    font-family: var(--mono); font-size: 10px;
+    color: var(--text-mute); letter-spacing: 0.2em;
+    text-transform: uppercase; margin-bottom: 8px;
+  }
+  .tire-kpi-value {
+    font-family: var(--display); font-weight: 700;
+    font-size: 32px; line-height: 1;
+  }
+  .tire-kpi-value small {
+    font-size: 14px; color: var(--text-dim); font-weight: 400;
+  }
+  .tire-kpi-detail {
+    font-family: var(--mono); font-size: 11px;
+    color: var(--text-dim); margin-top: 6px; letter-spacing: 0.05em;
+  }
+
+  /* ---- 胎型標籤 ---- */
+  .compound-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 2px 8px;
+    font-family: var(--mono); font-weight: 700;
+    font-size: 10px; letter-spacing: 0.2em;
+    border-radius: 2px;
+    text-transform: uppercase;
+  }
+  .compound-badge::before {
+    content: ''; width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--c, var(--line-bright));
+    border: 2px solid var(--c, var(--line-bright));
+  }
+  .compound-badge.soft   { color: var(--tire-soft);   --c: var(--tire-soft);   background: rgba(225,6,0,0.1); }
+  .compound-badge.medium { color: var(--tire-medium); --c: var(--tire-medium); background: rgba(255,184,0,0.1); }
+  .compound-badge.hard   { color: var(--tire-hard);   --c: #e8e8ee; background: rgba(232,232,238,0.08); }
+  .compound-badge.hard::before { background: #fff; border-color: #fff; }
+  .compound-badge.inter  { color: var(--tire-inter);  --c: var(--tire-inter);  background: rgba(67,176,42,0.1); }
+  .compound-badge.wet    { color: var(--tire-wet);    --c: var(--tire-wet);    background: rgba(0,90,255,0.15); }
+
+  /* ---- 策略時間軸 (Gantt) ---- */
+  .strategy-timeline {
+    display: flex; flex-direction: column; gap: 10px;
+    margin-top: 16px;
+  }
+  .strategy-row {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    gap: 16px; align-items: center;
+  }
+  .strategy-driver {
+    display: flex; align-items: center; gap: 12px;
+  }
+  .strategy-driver .car-color {
+    width: 4px; height: 28px; background: var(--c, var(--f1));
+  }
+  .strategy-driver-name {
+    font-family: var(--display); font-weight: 600; font-size: 14px;
+  }
+  .strategy-driver-team {
+    font-family: var(--mono); font-size: 9px;
+    color: var(--text-mute); letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .strategy-bar {
+    position: relative; height: 32px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    display: flex;
+  }
+  .stint {
+    height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+    font-family: var(--mono); font-size: 10px; font-weight: 700;
+    cursor: default;
+    transition: filter 0.2s;
+  }
+  .stint:hover { filter: brightness(1.3); }
+  .stint.soft   { background: linear-gradient(180deg, rgba(225,6,0,0.85), rgba(225,6,0,0.4)); color: #fff; }
+  .stint.medium { background: linear-gradient(180deg, rgba(255,184,0,0.85), rgba(255,184,0,0.4)); color: #000; }
+  .stint.hard   { background: linear-gradient(180deg, rgba(232,232,238,0.6), rgba(232,232,238,0.2)); color: #000; }
+  .stint.inter  { background: linear-gradient(180deg, rgba(67,176,42,0.85), rgba(67,176,42,0.4)); color: #fff; }
+  .stint.wet    { background: linear-gradient(180deg, rgba(0,90,255,0.85), rgba(0,90,255,0.4)); color: #fff; }
+  .stint + .stint {
+    border-left: 2px dashed rgba(255,255,255,0.5);
+  }
+  .pit-marker {
+    position: absolute;
+    left: var(--x, 0);
+    top: -6px;
+    width: 20px; height: 44px;
+    display: flex; flex-direction: column; align-items: center;
+    pointer-events: none;
+  }
+  .pit-marker::before {
+    content: ''; width: 2px; height: 44px;
+    background: var(--f1); box-shadow: 0 0 6px var(--f1);
+  }
+  .pit-marker-label {
+    position: absolute; top: -14px;
+    font-family: var(--mono); font-size: 9px;
+    color: var(--f1-bright); letter-spacing: 0.1em;
+  }
+  .strategy-axis {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    gap: 16px; margin-top: 10px;
+    font-family: var(--mono); font-size: 9px;
+    color: var(--text-mute); letter-spacing: 0.1em;
+  }
+  .strategy-axis-scale {
+    display: flex; justify-content: space-between;
+    padding: 0 2px;
+  }
+
+  /* ---- 胎磨耗排行 ---- */
+  .wear-leaderboard {
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .wear-row {
+    display: grid;
+    grid-template-columns: 40px 180px 1fr 80px;
+    gap: 12px; align-items: center;
+    padding: 8px 12px;
+    background: var(--bg-panel-2);
+    border-left: 3px solid var(--c, var(--line-bright));
+    transition: transform 0.2s;
+  }
+  .wear-row:hover { transform: translateX(2px); }
+  .wear-row.crit { border-left-color: var(--f1-bright); }
+  .wear-row.warn { border-left-color: var(--yellow); }
+  .wear-pos {
+    font-family: var(--display); font-weight: 700;
+    font-size: 16px; color: var(--text-dim);
+  }
+  .wear-driver { font-family: var(--display); font-weight: 600; font-size: 13px; }
+  .wear-driver small {
+    display: block; font-family: var(--mono); font-size: 9px;
+    color: var(--text-mute); letter-spacing: 0.1em; margin-top: 1px;
+  }
+  .wear-visual {
+    height: 8px;
+    background: var(--bg);
+    position: relative;
+    border: 1px solid var(--line);
+  }
+  .wear-visual::before {
+    content: ''; position: absolute; inset: 0 auto 0 0;
+    width: var(--w, 0%);
+    background: linear-gradient(90deg, var(--green) 0%, var(--yellow) 60%, var(--f1-bright) 100%);
+  }
+  .wear-visual::after {
+    content: attr(data-label);
+    position: absolute; right: 4px; top: -2px;
+    font-family: var(--mono); font-size: 9px;
+    color: var(--text-dim);
+  }
+  .wear-value {
+    font-family: var(--mono); font-weight: 700;
+    font-size: 16px; text-align: right;
+  }
+  .wear-value.crit { color: var(--f1-bright); }
+  .wear-value.warn { color: var(--yellow); }
+
+  /* ---- 胎型分析格 ---- */
+  .compound-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .compound-card {
+    background: var(--bg-panel-2);
+    border-top: 3px solid var(--c, var(--f1));
+    padding: 16px 18px;
+  }
+  .compound-card.soft   { --c: var(--tire-soft); }
+  .compound-card.medium { --c: var(--tire-medium); }
+  .compound-card.hard   { --c: #fff; }
+  .compound-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 12px;
+  }
+  .compound-name {
+    font-family: var(--display); font-weight: 700;
+    font-size: 16px; letter-spacing: 0.1em; text-transform: uppercase;
+  }
+  .compound-icon {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: var(--c);
+    border: 3px solid var(--c);
+    box-shadow: 0 0 16px var(--c);
+  }
+  .compound-card.hard .compound-icon { background: #fff; border-color: #888; }
+  .compound-stats {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    margin-bottom: 14px;
+  }
+  .compound-stat {
+    font-family: var(--mono);
+  }
+  .compound-stat-label {
+    font-size: 9px; color: var(--text-mute);
+    letter-spacing: 0.15em; text-transform: uppercase;
+  }
+  .compound-stat-value {
+    font-size: 16px; font-weight: 700; margin-top: 2px;
+  }
+  .compound-tips {
+    font-family: var(--display); font-size: 12px;
+    line-height: 1.6; color: var(--text-dim);
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+  .compound-tips li {
+    list-style: none; padding-left: 16px; position: relative;
+    margin-bottom: 4px;
+  }
+  .compound-tips li::before {
+    content: '▸'; position: absolute;
+    left: 0; color: var(--c);
+  }
+
+  /* ---- 建議面板 ---- */
+  .advisor {
+    background: linear-gradient(135deg, rgba(225,6,0,0.1), rgba(225,6,0,0.02));
+    border: 1px solid var(--f1);
+    padding: 20px 24px;
+    margin-bottom: 20px;
+    position: relative;
+  }
+  .advisor::before {
+    content: 'STRATEGY ADVISOR';
+    position: absolute;
+    top: -10px; left: 20px;
+    background: var(--bg);
+    padding: 0 10px;
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.3em; color: var(--f1);
+  }
+  .advisor-items {
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .advisor-item {
+    display: grid;
+    grid-template-columns: 60px 1fr;
+    gap: 14px; align-items: start;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--line);
+  }
+  .advisor-item:last-child { border-bottom: none; }
+  .advisor-icon {
+    font-family: var(--display); font-weight: 700;
+    font-size: 24px;
+    color: var(--c, var(--yellow));
+    line-height: 1;
+    text-align: center;
+  }
+  .advisor-msg {
+    font-family: var(--display); font-size: 13px; line-height: 1.5;
+  }
+  .advisor-msg strong {
+    display: block; font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.2em; color: var(--text-mute);
+    text-transform: uppercase; margin-bottom: 3px;
+  }
+
+  /* ---- 情境模擬器 ---- */
+  .scenario-panel {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+  }
+  .scenario-btn {
+    padding: 16px 18px;
+    background: var(--bg-panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    cursor: pointer;
+    font-family: var(--display);
+    text-align: left;
+    transition: all 0.2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .scenario-btn:hover {
+    border-color: var(--f1);
+    background: rgba(225,6,0,0.05);
+  }
+  .scenario-btn.active {
+    border-color: var(--f1);
+    background: rgba(225,6,0,0.15);
+    box-shadow: 0 0 24px rgba(225,6,0,0.2);
+  }
+  .scenario-icon {
+    font-size: 28px; line-height: 1; margin-bottom: 8px; display: block;
+  }
+  .scenario-name {
+    font-weight: 700; font-size: 14px; letter-spacing: 0.05em;
+  }
+  .scenario-desc {
+    font-family: var(--mono); font-size: 10px;
+    color: var(--text-mute); margin-top: 4px; letter-spacing: 0.05em;
+  }
+  .scenario-output {
+    margin-top: 20px;
+    padding: 20px;
+    background: var(--bg-panel-2);
+    border-left: 3px solid var(--f1);
+    font-family: var(--display); font-size: 13px; line-height: 1.6;
+    min-height: 60px;
+  }
+  .scenario-output:empty::before {
+    content: '選擇上方情境卡以模擬策略反應';
+    color: var(--text-mute);
+    font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.15em;
+  }
+  .scenario-output strong {
+    color: var(--f1);
+    font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.2em; text-transform: uppercase;
+    display: block; margin-bottom: 8px;
+  }
+  .scenario-output ul { margin-left: 20px; }
+  .scenario-output li { margin: 4px 0; }
+
+  /* ---- 遙測卡片內的輪胎模組 ---- */
+  .tire-module {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+  .tire-module-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 8px;
+  }
+  .tire-module-title {
+    font-family: var(--mono); font-size: 9px;
+    color: var(--text-mute); letter-spacing: 0.2em;
+    text-transform: uppercase;
+  }
+  .tire-module-age {
+    font-family: var(--mono); font-size: 11px; color: var(--text);
+  }
+  .tire-visual-4 {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+    margin-top: 6px;
+  }
+  .tire-corner {
+    background: var(--bg-panel-2);
+    padding: 4px 6px;
+    font-family: var(--mono); font-size: 9px;
+    display: flex; justify-content: space-between;
+    border-left: 2px solid var(--tire-medium);
+  }
+  .tire-corner.soft   { border-left-color: var(--tire-soft); }
+  .tire-corner.hard   { border-left-color: #fff; }
+  .tire-corner.inter  { border-left-color: var(--tire-inter); }
+  .tire-corner.wet    { border-left-color: var(--tire-wet); }
+  .tire-corner-label { color: var(--text-mute); }
+  .tire-corner-val { font-weight: 700; }
+  .tire-advice {
+    margin-top: 8px; padding: 6px 8px;
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.05em;
+  }
+  .tire-advice.ok   { color: var(--green); background: rgba(0,210,106,0.08); }
+  .tire-advice.soon { color: var(--yellow); background: rgba(255,184,0,0.1); }
+  .tire-advice.now  { color: var(--f1-bright); background: rgba(225,6,0,0.1); animation: pulse 1.5s infinite; }
+
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="header-bar">
+    <div class="logo">
+      <div class="logo-mark"></div>
+      <div class="logo-text">
+        MES · Pit Wall
+        <small>Manufacturing Execution System</small>
+      </div>
+    </div>
+    <div class="live-indicator">
+      <span class="live-dot" id="liveDot"></span>
+      <span id="liveText">LIVE · —</span>
+    </div>
+  </div>
+  <nav class="tabs">
+    <button class="tab active" data-tab="overview">
+      01 <span>Overview</span>
+    </button>
+    <button class="tab" data-tab="telemetry">
+      02 <span>Telemetry</span>
+    </button>
+    <button class="tab" data-tab="trends">
+      03 <span>Lap Trends</span>
+    </button>
+    <button class="tab" data-tab="components">
+      04 <span>Components &amp; Alarms</span>
+    </button>
+    <button class="tab" data-tab="tire">
+      05 <span>Tire Strategy</span>
+    </button>
+  </nav>
+</header>
+
+<main>
+  <!-- =============================== -->
+  <!-- PAGE 1: OVERVIEW -->
+  <!-- =============================== -->
+  <section class="page active" id="page-overview">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Race <em>Overview</em></h1>
+        <div class="page-sub">Positions · Pit Stops · ORE Scores</div>
+      </div>
+      <div class="page-meta">
+        Last updated<br><strong id="overviewTime">—</strong>
+      </div>
+    </div>
+
+    <div class="hero" id="hero">
+      <div class="hero-title">
+        <div class="round" id="heroRound">ROUND —</div>
+        <h2 id="heroName">Loading race data…</h2>
+      </div>
+      <div class="hero-stat">
+        <div class="hero-stat-label">Total Laps</div>
+        <div class="hero-stat-val" id="heroLaps">—</div>
+      </div>
+      <div class="hero-stat">
+        <div class="hero-stat-label">Circuit</div>
+        <div class="hero-stat-val" id="heroCircuit" style="font-size:15px;">—</div>
+      </div>
+      <div class="hero-stat">
+        <div class="hero-stat-label">Weather</div>
+        <div class="hero-stat-val" id="heroWeather">—</div>
+      </div>
+      <div class="hero-stat">
+        <div class="hero-stat-label">Session</div>
+        <div class="hero-stat-val" id="heroSession">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Driver Standings · Dashboard Metrics</span>
+        <span id="standingsCount" style="color:var(--text-dim);font-family:var(--mono);">—</span>
+      </div>
+      <div id="standingsWrap"><div class="loading">Fetching standings</div></div>
+    </div>
+  </section>
+
+  <!-- =============================== -->
+  <!-- PAGE 2: TELEMETRY -->
+  <!-- =============================== -->
+  <section class="page" id="page-telemetry">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Live <em>Telemetry</em></h1>
+        <div class="page-sub">Real-time Sensor Feed · Per Car</div>
+      </div>
+      <div class="page-meta">
+        Tracked cars<br><strong id="teleCount">—</strong>
+      </div>
+    </div>
+    <div id="teleWrap"><div class="loading">Fetching telemetry</div></div>
+  </section>
+
+  <!-- =============================== -->
+  <!-- PAGE 3: LAP TRENDS -->
+  <!-- =============================== -->
+  <section class="page" id="page-trends">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Lap <em>Trends</em></h1>
+        <div class="page-sub">Lap Time Evolution · Per Driver</div>
+      </div>
+      <div class="page-meta">
+        Data points<br><strong id="trendsCount">—</strong>
+      </div>
+    </div>
+
+    <div class="chart-container">
+      <div class="card-title">
+        <span>Lap Time (seconds) by Lap Number</span>
+      </div>
+      <div class="chart-controls" id="trendControls"></div>
+      <div class="chart-wrap">
+        <canvas id="lapChart"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- =============================== -->
+  <!-- PAGE 4: COMPONENTS & ALARMS -->
+  <!-- =============================== -->
+  <section class="page" id="page-components">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Components &amp; <em>Alarms</em></h1>
+        <div class="page-sub">Lifecycle Tracking · Alert Feed</div>
+      </div>
+      <div class="page-meta">
+        Active alerts<br><strong id="alarmCount">—</strong>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">
+          <span>Component Health</span>
+          <span style="color:var(--text-dim);font-family:var(--mono);" id="compCount">—</span>
+        </div>
+        <div id="compWrap"><div class="loading">Fetching components</div></div>
+      </div>
+      <div class="card">
+        <div class="card-title">
+          <span>Race Alarm Feed</span>
+          <span style="color:var(--f1);font-family:var(--mono);">LIVE</span>
+        </div>
+        <div id="alarmWrap" class="alarm-feed"><div class="loading">Fetching alarms</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =============================== -->
+  <!-- PAGE 5: TIRE STRATEGY -->
+  <!-- =============================== -->
+  <section class="page" id="page-tire">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Tire <em>Strategy</em></h1>
+        <div class="page-sub">Compound Management · Degradation · Pit Windows</div>
+      </div>
+      <div class="page-meta">
+        Race progress<br><strong id="tireProgress">—</strong>
+      </div>
+    </div>
+
+    <!-- Strategy Advisor (AI-like recommendations) -->
+    <div class="advisor" id="tireAdvisor">
+      <div class="advisor-items" id="advisorItems">
+        <div class="loading">分析中</div>
+      </div>
+    </div>
+
+    <!-- Hero KPIs -->
+    <div class="tire-hero">
+      <div class="tire-kpi">
+        <div class="tire-kpi-label">Average Tire Wear</div>
+        <div class="tire-kpi-value" id="avgWear">—<small>%</small></div>
+        <div class="tire-kpi-detail" id="avgWearDetail">tracking fleet</div>
+      </div>
+      <div class="tire-kpi">
+        <div class="tire-kpi-label">Cars in Pit Window</div>
+        <div class="tire-kpi-value" id="pitWindow">—</div>
+        <div class="tire-kpi-detail" id="pitWindowDetail">&lt; 30% wear remaining</div>
+      </div>
+      <div class="tire-kpi">
+        <div class="tire-kpi-label">Total Pit Stops</div>
+        <div class="tire-kpi-value" id="totalPits">—</div>
+        <div class="tire-kpi-detail" id="totalPitsDetail">across all drivers</div>
+      </div>
+      <div class="tire-kpi">
+        <div class="tire-kpi-label">Degradation Rate</div>
+        <div class="tire-kpi-value" id="degRate">—<small>%/lap</small></div>
+        <div class="tire-kpi-detail" id="degRateDetail">fleet average</div>
+      </div>
+    </div>
+
+    <!-- Stint Timeline (Gantt) -->
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-title">
+        <span>Stint Timeline · Compound History</span>
+        <span style="color:var(--text-dim);font-family:var(--mono);" id="stintCount">—</span>
+      </div>
+      <div id="stintWrap"><div class="loading">Building stint timeline</div></div>
+    </div>
+
+    <!-- Wear Leaderboard -->
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">
+          <span>Current Tire Wear · Sorted</span>
+        </div>
+        <div id="wearWrap"><div class="loading">Fetching wear data</div></div>
+      </div>
+
+      <!-- Scenario Simulator -->
+      <div class="card">
+        <div class="card-title">
+          <span>Scenario Simulator</span>
+          <span style="color:var(--text-dim);font-family:var(--mono);">WHAT-IF</span>
+        </div>
+        <div class="scenario-panel" id="scenarioPanel">
+          <button class="scenario-btn" data-scenario="sc">
+            <span class="scenario-icon">🚨</span>
+            <div class="scenario-name">Safety Car</div>
+            <div class="scenario-desc">Free pit stop opportunity</div>
+          </button>
+          <button class="scenario-btn" data-scenario="rain">
+            <span class="scenario-icon">🌧</span>
+            <div class="scenario-name">Sudden Rain</div>
+            <div class="scenario-desc">Wet tires required</div>
+          </button>
+          <button class="scenario-btn" data-scenario="puncture">
+            <span class="scenario-icon">💥</span>
+            <div class="scenario-name">Puncture</div>
+            <div class="scenario-desc">Emergency stop needed</div>
+          </button>
+          <button class="scenario-btn" data-scenario="vsc">
+            <span class="scenario-icon">⚠️</span>
+            <div class="scenario-name">Virtual SC</div>
+            <div class="scenario-desc">Reduced time loss</div>
+          </button>
+        </div>
+        <div class="scenario-output" id="scenarioOutput"></div>
+      </div>
+    </div>
+
+    <!-- Compound Management Guide -->
+    <div class="card" style="margin-top:20px;">
+      <div class="card-title">
+        <span>Compound Management · Usage Techniques</span>
+      </div>
+      <div class="compound-grid">
+        <div class="compound-card soft">
+          <div class="compound-header">
+            <div class="compound-name">Soft</div>
+            <div class="compound-icon"></div>
+          </div>
+          <div class="compound-stats">
+            <div class="compound-stat">
+              <div class="compound-stat-label">Life</div>
+              <div class="compound-stat-value" id="softLife">—</div>
+            </div>
+            <div class="compound-stat">
+              <div class="compound-stat-label">Avg Deg</div>
+              <div class="compound-stat-value" id="softDeg">—</div>
+            </div>
+          </div>
+          <ul class="compound-tips">
+            <li>短距離衝刺，最大抓地、最少圈數</li>
+            <li>適合 Qualifying、Undercut 策略</li>
+            <li>避免油量重時使用（過熱爆胎）</li>
+            <li>進入彎道前輕煞、避免橫向滑動</li>
+            <li>出彎油門循序漸進，不要全開</li>
+          </ul>
+        </div>
+        <div class="compound-card medium">
+          <div class="compound-header">
+            <div class="compound-name">Medium</div>
+            <div class="compound-icon"></div>
+          </div>
+          <div class="compound-stats">
+            <div class="compound-stat">
+              <div class="compound-stat-label">Life</div>
+              <div class="compound-stat-value" id="medLife">—</div>
+            </div>
+            <div class="compound-stat">
+              <div class="compound-stat-label">Avg Deg</div>
+              <div class="compound-stat-value" id="medDeg">—</div>
+            </div>
+          </div>
+          <ul class="compound-tips">
+            <li>最通用，性能與耐久度平衡</li>
+            <li>一停策略的主力胎種</li>
+            <li>建議前 10 圈溫柔熱胎，確保工作溫度</li>
+            <li>中段長距離穩定輸出 1:30 左右圈速</li>
+            <li>可搭配 Hard 做兩停策略</li>
+          </ul>
+        </div>
+        <div class="compound-card hard">
+          <div class="compound-header">
+            <div class="compound-name">Hard</div>
+            <div class="compound-icon"></div>
+          </div>
+          <div class="compound-stats">
+            <div class="compound-stat">
+              <div class="compound-stat-label">Life</div>
+              <div class="compound-stat-value" id="hardLife">—</div>
+            </div>
+            <div class="compound-stat">
+              <div class="compound-stat-label">Avg Deg</div>
+              <div class="compound-stat-value" id="hardDeg">—</div>
+            </div>
+          </div>
+          <ul class="compound-tips">
+            <li>最長壽命，一停策略關鍵</li>
+            <li>初始圈速慢，需時間熱胎</li>
+            <li>低油量時最能發揮（最後 stint）</li>
+            <li>耐 long run，適合避開紅黃旗時機</li>
+            <li>避免過早啟用，低溫會失去抓地力</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- CONFIG PANEL -->
+<button class="config-toggle" id="configBtn" title="設定">⚙</button>
+<div class="config" id="configPanel">
+  <label>連接試算表 (已固定)</label>
+  <div style="padding:8px 10px; background:var(--bg); border:1px solid var(--line); font-size:10px; color:var(--text-dim); margin-bottom:12px; word-break:break-all;">
+    1iEinwagLGx9f2lar-CESaEHp044tqzO_h0n2LtXlivg
+  </div>
+  <label>Auto refresh (秒)</label>
+  <input type="number" id="refreshInput" value="15" min="5" max="300" />
+  <button id="saveConfig">套用</button>
+  <div style="margin-top:10px; color:var(--text-mute); font-size:10px; line-height:1.5;">
+    試算表需設為「知道連結的人皆可檢視」
+  </div>
+</div>
+
+<script>
+/* ==========================================================
+   F1 MES Live Dashboard — 從 Google Sheets 即時抓取資料
+   ========================================================== */
+
+/* ==========================================================
+   固定 Sheet ID — 不開放改，確保一定連到正確的試算表
+   ========================================================== */
+const SHEET_ID = '1iEinwagLGx9f2lar-CESaEHp044tqzO_h0n2LtXlivg';
+const STORAGE_KEY = 'f1_mes_dashboard_config';
+
+// 清掉舊版 cookie 殘留（避免之前貼錯的 URL 繼續作祟）
+document.cookie = `${STORAGE_KEY}=; path=/; max-age=0`;
+
+function loadConfig() {
+  return {
+    sheetId: SHEET_ID,
+    refreshSec: 15
+  };
+}
+
+let CONFIG = loadConfig();
+
+/* ---------- CSV Fetch via gviz ---------- */
+async function fetchSheet(sheetName) {
+  const url = `https://docs.google.com/spreadsheets/d/${CONFIG.sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`${sheetName}: HTTP ${res.status}`);
+  const text = await res.text();
+  return parseCSV(text);
+}
+
+/* Tolerant CSV parser — handles quoted fields with commas */
+function parseCSV(text) {
+  const rows = [];
+  let row = [], cur = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"' && text[i+1] === '"') { cur += '"'; i++; }
+      else if (c === '"') inQ = false;
+      else cur += c;
+    } else {
+      if (c === '"') inQ = true;
+      else if (c === ',') { row.push(cur); cur = ''; }
+      else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+      else if (c === '\r') {}
+      else cur += c;
+    }
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  if (!rows.length) return [];
+  const headers = rows[0];
+  // Rows 2+ may include the "col_notes" description row from the script → skip if it matches header length but values look like descriptions
+  const data = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.every(v => !v)) continue;
+    // heuristic: the 2nd row in our sheets is Chinese col notes → skip it
+    if (i === 1 && r[0] && /[\u4e00-\u9fa5]/.test(r[0]) && r[0].length > 3) continue;
+    const obj = {};
+    headers.forEach((h, idx) => obj[h] = r[idx] ?? '');
+    data.push(obj);
+  }
+  return data;
+}
+
+/* ---------- UI helpers ---------- */
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+function setLive(status, text) {
+  const dot = $('#liveDot');
+  dot.className = 'live-dot ' + (status === 'ok' ? '' : status);
+  $('#liveText').textContent = text;
+}
+
+function fmtTime(d) {
+  return d.toTimeString().split(' ')[0];
+}
+
+/* Color palette for drivers */
+const DRIVER_COLORS = {
+  'CAR-01': '#1E5BC6', 'CAR-02': '#4A88E8',
+  'CAR-03': '#E10600', 'CAR-04': '#FF4040',
+  'CAR-05': '#00D2BE', 'CAR-06': '#27F4D2',
+  'CAR-07': '#FF8700', 'CAR-08': '#FFB142',
+  'CAR-09': '#006F62', 'CAR-10': '#00AF9B',
+  'CAR-11': '#0090FF', 'CAR-12': '#3DB8E8',
+  'CAR-13': '#B6BABD', 'CAR-14': '#E0E2E4',
+  'CAR-15': '#005AFF', 'CAR-16': '#3F7FFF',
+  'CAR-17': '#6692FF', 'CAR-18': '#8DAAFF',
+  'CAR-19': '#52E252', 'CAR-20': '#A4E870',
+};
+const colorFor = id => DRIVER_COLORS[id] || '#888';
+
+/* ---------- PAGE 1: OVERVIEW ---------- */
+async function renderOverview() {
+  try {
+    const [schedule, dashboard, cars] = await Promise.all([
+      fetchSheet('Race_Schedule'),
+      fetchSheet('Race_Dashboard'),
+      fetchSheet('Car_Master'),
+    ]);
+
+    // 找出目前進行中或最新的 race（優先 InProgress，其次最大日期）
+    let current = schedule.find(r => (r.Status||'').trim() === 'InProgress')
+               || schedule.find(r => (r.Session_Type||'').trim() === 'Race')
+               || schedule[0];
+    if (!current) current = { Race_Name: '—', Round: '—', Circuit_Name: '—', Total_Laps: '—', Weather: '—', Session_Type: '—' };
+
+    $('#heroRound').textContent   = `ROUND ${String(current.Round||'').padStart(2,'0')}`;
+    $('#heroName').textContent    = current.Race_Name || '—';
+    $('#heroLaps').textContent    = current.Total_Laps || '—';
+    $('#heroCircuit').textContent = current.Circuit_Name || '—';
+    $('#heroWeather').textContent = current.Weather || '—';
+    $('#heroSession').textContent = current.Session_Type || '—';
+
+    // 過濾此 race 的 dashboard 資料
+    const raceId = current.Race_ID;
+    const rows = dashboard.filter(d => d.Race_ID === raceId);
+    $('#standingsCount').textContent = `${rows.length} drivers`;
+
+    const carMap = Object.fromEntries(cars.map(c => [c.Car_ID, c]));
+
+    if (!rows.length) {
+      $('#standingsWrap').innerHTML = `<div class="empty">No dashboard data for ${raceId}</div>`;
+      return;
+    }
+
+    rows.sort((a, b) => (parseInt(a.Finish_Position)||99) - (parseInt(b.Finish_Position)||99));
+
+    const tbl = `
+      <table class="standings">
+        <thead>
+          <tr>
+            <th>Pos</th><th>Driver</th><th>Team</th><th>Grid</th><th>Δ</th>
+            <th>Best Lap</th><th>Pits</th><th>ORE</th><th>Points</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(r => {
+            const car = carMap[r.Car_ID] || {};
+            const pos = parseInt(r.Finish_Position) || '—';
+            const gain = parseInt(r.Positions_Gained) || 0;
+            const ore = parseFloat(r.ORE_Score) || 0;
+            const posCls = pos === 1 ? 'p1' : pos === 2 ? 'p2' : pos === 3 ? 'p3' : '';
+            return `
+              <tr>
+                <td class="pos ${posCls}">P${pos}</td>
+                <td class="driver">${car.Driver_Name || r.Car_ID}</td>
+                <td><span class="team-tag">${car.Team_Name || '—'}</span></td>
+                <td>${r.Grid_Position || '—'}</td>
+                <td class="delta ${gain>0?'up':gain<0?'down':''}">${gain>0?'+':''}${gain||'—'}</td>
+                <td>${parseFloat(r.Best_Lap_Sec).toFixed(3) || '—'}s</td>
+                <td>${r.Total_Pit_Stops || 0}</td>
+                <td>
+                  <span class="ore-bar" style="--w:${Math.min(ore,100)}%"></span>
+                  <strong>${ore.toFixed(1)}</strong>
+                </td>
+                <td><strong>${r.Points_Scored || 0}</strong></td>
+              </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+    $('#standingsWrap').innerHTML = tbl;
+    $('#overviewTime').textContent = fmtTime(new Date());
+  } catch (e) {
+    $('#standingsWrap').innerHTML = `<div class="err-banner">Error: ${e.message}</div>`;
+  }
+}
+
+/* ---------- PAGE 2: TELEMETRY ---------- */
+async function renderTelemetry() {
+  try {
+    const [tele, cars] = await Promise.all([
+      fetchSheet('Telemetry_Data'),
+      fetchSheet('Car_Master'),
+    ]);
+    const carMap = Object.fromEntries(cars.map(c => [c.Car_ID, c]));
+
+    // 取每台車最新 lap
+    const latestByCar = {};
+    tele.forEach(t => {
+      const lap = parseInt(t.Lap_Number) || 0;
+      if (!latestByCar[t.Car_ID] || lap > (parseInt(latestByCar[t.Car_ID].Lap_Number)||0)) {
+        latestByCar[t.Car_ID] = t;
+      }
+    });
+    const list = Object.values(latestByCar)
+      .sort((a,b) => (a.Car_ID||'').localeCompare(b.Car_ID||''));
+
+    $('#teleCount').textContent = list.length;
+
+    if (!list.length) {
+      $('#teleWrap').innerHTML = `<div class="empty">No telemetry data</div>`;
+      return;
+    }
+
+    $('#teleWrap').innerHTML = `<div class="car-grid">${
+      list.map(t => renderCarCard(t, carMap[t.Car_ID] || {})).join('')
+    }</div>`;
+  } catch (e) {
+    $('#teleWrap').innerHTML = `<div class="err-banner">Error: ${e.message}</div>`;
+  }
+}
+
+function renderCarCard(t, car) {
+  const engT  = parseFloat(t.Engine_Temp_C) || 0;
+  const tireT = parseFloat(t.Tire_Temp_C) || 0;
+  const brakeT= parseFloat(t.Brake_Temp_C) || 0;
+  const ers   = parseFloat(t.ERS_Deploy_Pct) || 0;
+  const wear  = parseFloat(t.Tire_Wear_Pct) || 0;
+  const speed = parseFloat(t.Speed_KPH) || 0;
+  const rpm   = parseInt(t.Engine_RPM) || 0;
+  const fuel  = parseFloat(t.Fuel_Remaining_KG) || 0;
+
+  const engMax  = parseFloat(car.Threshold_Engine_Temp) || 130;
+  const tireMax = parseFloat(car.Threshold_Tire_Temp)   || 110;
+  const brkMax  = parseFloat(car.Threshold_Brake_Temp)  || 1000;
+  const ersMin  = parseFloat(car.Threshold_ERS_Min)     || 10;
+
+  const engCls  = engT  > engMax  ? 'crit' : engT  > engMax*0.95  ? 'warn' : '';
+  const tireCls = tireT > tireMax ? 'crit' : tireT > tireMax*0.95 ? 'warn' : '';
+  const brkCls  = brakeT> brkMax  ? 'crit' : brakeT> brkMax*0.95  ? 'warn' : '';
+  const ersCls  = ers   < ersMin  ? 'crit' : ers   < ersMin*1.5   ? 'warn' : '';
+
+  const status = (t.Car_Status || 'Racing').toLowerCase();
+  const cardCls = t.Alarm_Code ? 'alarm' : status === 'pitlane' ? 'pit' : '';
+
+  return `
+    <div class="car-card ${cardCls}">
+      <div class="car-head">
+        <div>
+          <div class="car-num">#${car.Car_Number || '—'}</div>
+        </div>
+        <div style="flex:1;margin-left:14px;">
+          <div class="car-driver">${car.Driver_Name || t.Car_ID}</div>
+          <div class="car-team">${car.Team_Name || '—'}</div>
+        </div>
+        <div class="car-status ${status}">${status}</div>
+      </div>
+
+      <div class="laptime">${(parseFloat(t.Lap_Number) ? 'LAP ' + t.Lap_Number : '—')}</div>
+      <div class="lap-info">Speed ${speed.toFixed(0)} kph · RPM ${rpm.toLocaleString()} · Fuel ${fuel.toFixed(1)} kg</div>
+
+      <div class="metric-grid">
+        <div class="metric ${engCls}">
+          <div class="metric-label">Engine Temp</div>
+          <div class="metric-value">${engT.toFixed(1)}<small>°C</small></div>
+          <div class="bar ${engCls}" style="--w:${Math.min((engT/engMax)*100, 100)}%"></div>
+        </div>
+        <div class="metric ${tireCls}">
+          <div class="metric-label">Tire Temp</div>
+          <div class="metric-value">${tireT.toFixed(1)}<small>°C</small></div>
+          <div class="bar ${tireCls}" style="--w:${Math.min((tireT/tireMax)*100, 100)}%"></div>
+        </div>
+        <div class="metric ${brkCls}">
+          <div class="metric-label">Brake Temp</div>
+          <div class="metric-value">${brakeT.toFixed(0)}<small>°C</small></div>
+          <div class="bar ${brkCls}" style="--w:${Math.min((brakeT/brkMax)*100, 100)}%"></div>
+        </div>
+        <div class="metric ${ersCls}">
+          <div class="metric-label">ERS Deploy</div>
+          <div class="metric-value">${ers.toFixed(1)}<small>%</small></div>
+          <div class="bar ${ersCls}" style="--w:${ers}%"></div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Tire Wear</div>
+          <div class="metric-value">${wear.toFixed(1)}<small>%</small></div>
+          <div class="bar" style="--w:${100-wear}%"></div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">DRS / Flag</div>
+          <div class="metric-value" style="font-size:14px;">${t.DRS_Active || '—'} · ${t.Flag_Status || '—'}</div>
+        </div>
+      </div>
+
+      ${t.Alarm_Code ? `<div class="alarm-tag">ALARM · ${t.Alarm_Code}</div>` : ''}
+
+      <div class="tire-module">
+        <div class="tire-module-head">
+          <span class="tire-module-title">Tire Status</span>
+          <span class="tire-module-age">
+            <span class="compound-badge ${normalizeCompound(t.Tire_Compound || 'medium')}"
+                  style="padding:1px 6px;font-size:8px;">${normalizeCompound(t.Tire_Compound || 'medium')}</span>
+          </span>
+        </div>
+        ${(() => {
+          const adviceCls = wear < 30 ? 'now' : wear < 50 ? 'soon' : 'ok';
+          const adviceMsg = wear < 30
+            ? `▲ PIT NOW · 輪胎壽命剩 ${wear.toFixed(0)}%，立即進站`
+            : wear < 50
+              ? `▸ WATCH · 壽命 ${wear.toFixed(0)}%，2-3 圈內考慮進站`
+              : `● OK · 壽命 ${wear.toFixed(0)}%，狀況良好`;
+          return `<div class="tire-advice ${adviceCls}">${adviceMsg}</div>`;
+        })()}
+      </div>
+    </div>`;
+}
+
+/* ---------- PAGE 3: LAP TRENDS ---------- */
+let lapChart = null;
+let trendState = { data: [], cars: [], carMap: {}, visible: new Set() };
+
+async function renderTrends() {
+  try {
+    const [laps, cars] = await Promise.all([
+      fetchSheet('Lap_Performance'),
+      fetchSheet('Car_Master'),
+    ]);
+    const carMap = Object.fromEntries(cars.map(c => [c.Car_ID, c]));
+
+    // 僅用最新 race 的資料
+    const raceIds = [...new Set(laps.map(l => l.Race_ID))].sort();
+    const targetRace = raceIds[raceIds.length - 1];
+    const filtered = laps.filter(l => l.Race_ID === targetRace);
+
+    $('#trendsCount').textContent = filtered.length;
+
+    if (!filtered.length) {
+      $('#trendControls').innerHTML = '';
+      if (lapChart) lapChart.destroy();
+      return;
+    }
+
+    const byCarId = {};
+    filtered.forEach(l => {
+      (byCarId[l.Car_ID] = byCarId[l.Car_ID] || []).push(l);
+    });
+    Object.values(byCarId).forEach(arr =>
+      arr.sort((a,b) => (parseInt(a.Lap_Number)||0) - (parseInt(b.Lap_Number)||0))
+    );
+
+    trendState = {
+      data: byCarId,
+      cars: Object.keys(byCarId).sort(),
+      carMap,
+      visible: new Set(Object.keys(byCarId)),
+    };
+
+    // 控制晶片
+    $('#trendControls').innerHTML = trendState.cars.map(cid => {
+      const c = carMap[cid] || {};
+      return `<div class="driver-chip" data-car="${cid}" style="--c:${colorFor(cid)}">
+        <div class="sw"></div>${c.Driver_Name || cid}
+      </div>`;
+    }).join('');
+
+    $$('.driver-chip').forEach(el => {
+      el.onclick = () => {
+        const cid = el.dataset.car;
+        if (trendState.visible.has(cid)) {
+          trendState.visible.delete(cid);
+          el.classList.add('off');
+        } else {
+          trendState.visible.add(cid);
+          el.classList.remove('off');
+        }
+        drawChart();
+      };
+    });
+
+    drawChart();
+  } catch (e) {
+    $('#trendControls').innerHTML = `<div class="err-banner">Error: ${e.message}</div>`;
+  }
+}
+
+function drawChart() {
+  const ctx = document.getElementById('lapChart').getContext('2d');
+  if (lapChart) lapChart.destroy();
+
+  const datasets = trendState.cars
+    .filter(cid => trendState.visible.has(cid))
+    .map(cid => {
+      const arr = trendState.data[cid];
+      const color = colorFor(cid);
+      const driver = (trendState.carMap[cid] || {}).Driver_Name || cid;
+      return {
+        label: driver,
+        data: arr.map(l => ({ x: parseInt(l.Lap_Number), y: parseFloat(l.Lap_Time_Sec) })),
+        borderColor: color,
+        backgroundColor: color + '30',
+        borderWidth: 2,
+        pointRadius: 2,
+        pointHoverRadius: 5,
+        tension: 0.25,
+      };
+    });
+
+  lapChart = new Chart(ctx, {
+    type: 'line',
+    data: { datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'nearest', intersect: false },
+      scales: {
+        x: {
+          type: 'linear',
+          title: { display: true, text: 'LAP', color: '#8a8a9a', font: { family: 'JetBrains Mono', size: 10 } },
+          grid: { color: '#2a2a38' },
+          ticks: { color: '#8a8a9a', font: { family: 'JetBrains Mono' } },
+        },
+        y: {
+          title: { display: true, text: 'LAP TIME (s)', color: '#8a8a9a', font: { family: 'JetBrains Mono', size: 10 } },
+          grid: { color: '#2a2a38' },
+          ticks: { color: '#8a8a9a', font: { family: 'JetBrains Mono' } },
+        },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#13131a',
+          borderColor: '#e10600',
+          borderWidth: 1,
+          titleFont: { family: 'Rajdhani', weight: 700 },
+          bodyFont: { family: 'JetBrains Mono' },
+          callbacks: {
+            title: (items) => `Lap ${items[0].parsed.x}`,
+            label: (item) => `${item.dataset.label}: ${item.parsed.y.toFixed(3)}s`,
+          },
+        },
+      },
+    },
+  });
+}
+
+/* ---------- PAGE 4: COMPONENTS & ALARMS ---------- */
+async function renderComponents() {
+  try {
+    const [comps, alarms, cars] = await Promise.all([
+      fetchSheet('Component_Log'),
+      fetchSheet('Race_Alarm_Log'),
+      fetchSheet('Car_Master'),
+    ]);
+    const carMap = Object.fromEntries(cars.map(c => [c.Car_ID, c]));
+
+    // Components
+    $('#compCount').textContent = `${comps.length} parts`;
+    if (comps.length) {
+      $('#compWrap').innerHTML = `<div class="comp-grid">${
+        comps.map(c => {
+          const h = parseFloat(c.Health_Pct) || 0;
+          const cls = h < 70 ? 'crit' : h < 85 ? 'warn' : '';
+          const drv = (carMap[c.Car_ID] || {}).Driver_Name || c.Car_ID;
+          return `
+            <div class="comp-item ${cls}">
+              <div class="comp-head">
+                <div>
+                  <div class="comp-car">${drv}</div>
+                  <div class="comp-type">${c.Component_Type} · ${c.Component_Name}</div>
+                </div>
+                <div class="comp-health ${cls}">${h.toFixed(0)}<small style="font-size:10px;color:var(--text-mute);">%</small></div>
+              </div>
+              <div class="comp-bar ${cls}" style="--w:${h}%"></div>
+              <div style="font-family:var(--mono);font-size:10px;color:var(--text-mute);margin-top:8px;letter-spacing:0.1em;">
+                ${c.Current_Count}/${c.Max_Allowed_Per_Season} used · ${c.Total_KM} km · Next: ${c.Next_Change_Race || '—'}
+              </div>
+            </div>`;
+        }).join('')
+      }</div>`;
+    } else {
+      $('#compWrap').innerHTML = `<div class="empty">No component data</div>`;
+    }
+
+    // Alarms
+    const sorted = [...alarms].sort((a,b) => (b.Timestamp||'').localeCompare(a.Timestamp||''));
+    $('#alarmCount').textContent = sorted.filter(a => (a.Is_Acknowledged||'No').trim() === 'No').length;
+
+    if (sorted.length) {
+      $('#alarmWrap').innerHTML = sorted.map(a => {
+        const level = (a.Alarm_Level || 'Info').toLowerCase();
+        const drv = (carMap[a.Car_ID] || {}).Driver_Name || a.Car_ID;
+        return `
+          <div class="alarm-row ${level}">
+            <div class="alarm-time">
+              ${(a.Timestamp || '—').slice(5)}<br>
+              <span style="color:var(--text-dim)">${drv}</span>
+            </div>
+            <div class="alarm-msg">
+              <strong>${a.Alarm_Type || 'Alert'}</strong>
+              ${a.Description || '—'}
+              <div style="font-family:var(--mono);font-size:10px;color:var(--text-mute);margin-top:4px;">
+                ${a.Parameter_Name}: ${a.Parameter_Value} (thr ${a.Threshold_Value})
+              </div>
+            </div>
+            <div class="alarm-level ${level}">${level}</div>
+          </div>`;
+      }).join('');
+    } else {
+      $('#alarmWrap').innerHTML = `<div class="empty">No alarms</div>`;
+    }
+  } catch (e) {
+    $('#compWrap').innerHTML = `<div class="err-banner">Error: ${e.message}</div>`;
+  }
+}
+
+/* =======================================================================
+   PAGE 5: TIRE STRATEGY — 輪胎分析核心
+   ======================================================================= */
+
+/* 胎型設定：F1 官方命名對應、顏色、生命週期基準 */
+const TIRE_COMPOUNDS = {
+  soft:   { life: 18, degBase: 0.12, cssClass: 'soft'   },
+  medium: { life: 28, degBase: 0.08, cssClass: 'medium' },
+  hard:   { life: 40, degBase: 0.05, cssClass: 'hard'   },
+  inter:  { life: 25, degBase: 0.09, cssClass: 'inter'  },
+  wet:    { life: 22, degBase: 0.10, cssClass: 'wet'    },
+};
+function normalizeCompound(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.startsWith('soft'))   return 'soft';
+  if (s.startsWith('med'))    return 'medium';
+  if (s.startsWith('hard'))   return 'hard';
+  if (s.startsWith('inter'))  return 'inter';
+  if (s.startsWith('wet'))    return 'wet';
+  return 'medium';
+}
+
+/* 從圈速資料建立每車 stint */
+function buildStints(lapData, raceId) {
+  const laps = lapData.filter(l => l.Race_ID === raceId);
+  const byCarRaw = {};
+  laps.forEach(l => {
+    const c = l.Car_ID;
+    if (!c) return;
+    (byCarRaw[c] = byCarRaw[c] || []).push({
+      lap: parseInt(l.Lap_Number) || 0,
+      compound: normalizeCompound(l.Tire_Compound),
+      age: parseInt(l.Tire_Age_Laps) || 0,
+      lapTime: parseFloat(l.Lap_Time_Sec) || null,
+    });
+  });
+
+  const result = {};
+  Object.entries(byCarRaw).forEach(([car, arr]) => {
+    arr.sort((a,b) => a.lap - b.lap);
+    const stints = [];
+    let current = null;
+    arr.forEach(row => {
+      // stint 切換判定：compound 變了，或胎齡重置為 1（比上一圈少）
+      if (!current || row.compound !== current.compound || row.age < current.lastAge) {
+        if (current) stints.push(current);
+        current = {
+          compound: row.compound,
+          startLap: row.lap,
+          endLap: row.lap,
+          lapTimes: [],
+          lastAge: row.age,
+        };
+      }
+      current.endLap = row.lap;
+      current.lastAge = row.age;
+      if (row.lapTime) current.lapTimes.push(row.lapTime);
+    });
+    if (current) stints.push(current);
+    result[car] = stints;
+  });
+  return result;
+}
+
+/* 取每車最新一圈的輪胎狀態 */
+function getLatestTireState(telData, focusRaceId) {
+  const filtered = focusRaceId ? telData.filter(t => t.Race_ID === focusRaceId) : telData;
+  const latest = {};
+  filtered.forEach(t => {
+    const lap = parseInt(t.Lap_Number) || 0;
+    if (!latest[t.Car_ID] || lap > (parseInt(latest[t.Car_ID].Lap_Number)||0)) {
+      latest[t.Car_ID] = t;
+    }
+  });
+  return latest;
+}
+
+/* 從 stint 算平均胎每圈磨耗 */
+function calcDegradation(stints) {
+  const byCompound = { soft: [], medium: [], hard: [], inter: [], wet: [] };
+  Object.values(stints).flat().forEach(st => {
+    if (st.lapTimes.length >= 3) {
+      // 用 stint 第一圈 vs 最後圈計算退化率
+      const first = st.lapTimes[0];
+      const last = st.lapTimes[st.lapTimes.length - 1];
+      const perLap = (last - first) / Math.max(1, st.lapTimes.length - 1);
+      if (perLap > 0 && perLap < 0.5) byCompound[st.compound].push(perLap);
+    }
+  });
+  const avg = {};
+  Object.entries(byCompound).forEach(([c, arr]) => {
+    avg[c] = arr.length ? (arr.reduce((s,x) => s+x, 0) / arr.length) : null;
+  });
+  return avg;
+}
+
+/* 主渲染函式 */
+async function renderTire() {
+  try {
+    const [laps, tele, cars, pits, schedule, alarms] = await Promise.all([
+      fetchSheet('Lap_Performance'),
+      fetchSheet('Telemetry_Data'),
+      fetchSheet('Car_Master'),
+      fetchSheet('PitStop_Log'),
+      fetchSheet('Race_Schedule'),
+      fetchSheet('Race_Alarm_Log'),
+    ]);
+    const carMap = Object.fromEntries(cars.map(c => [c.Car_ID, c]));
+
+    // 找目前賽事
+    let current = schedule.find(r => (r.Status||'').trim() === 'InProgress')
+               || schedule.find(r => (r.Session_Type||'').trim() === 'Race')
+               || schedule[0] || {};
+    const raceId = current.Race_ID;
+    const totalLaps = parseInt(current.Total_Laps) || 50;
+
+    // 最新圈數
+    const latest = getLatestTireState(tele, raceId);
+    const latestLapNums = Object.values(latest).map(t => parseInt(t.Lap_Number)||0);
+    const currentLap = latestLapNums.length ? Math.max(...latestLapNums) : 0;
+    $('#tireProgress').textContent = `Lap ${currentLap}/${totalLaps}`;
+
+    // 建立 stints
+    const stints = buildStints(laps, raceId);
+    const stintsTotal = Object.values(stints).reduce((s,v) => s+v.length, 0);
+    $('#stintCount').textContent = `${Object.keys(stints).length} drivers · ${stintsTotal} stints`;
+
+    // ============ HERO KPIs ============
+    const wearList = Object.values(latest)
+      .map(t => parseFloat(t.Tire_Wear_Pct))
+      .filter(v => !isNaN(v));
+    const avgWear = wearList.length ? (wearList.reduce((s,x)=>s+x,0) / wearList.length) : 0;
+    // Tire_Wear_Pct 100 = 全新，0 = 磨平 → 這邊顯示「剩餘」
+    $('#avgWear').innerHTML = `${avgWear.toFixed(1)}<small>% LIFE</small>`;
+    $('#avgWearDetail').textContent = `${wearList.length} cars tracked`;
+
+    const pitWindowCount = wearList.filter(w => w < 40).length;
+    $('#pitWindow').textContent = pitWindowCount;
+    $('#pitWindowDetail').textContent = `${pitWindowCount} car(s) below 40% life`;
+
+    const racePits = pits.filter(p => p.Race_ID === raceId);
+    $('#totalPits').textContent = racePits.length;
+    const plannedRate = racePits.length ? Math.round((racePits.filter(p => (p.Stop_Type||'')==='Planned').length / racePits.length) * 100) : 0;
+    $('#totalPitsDetail').textContent = `${plannedRate}% planned stops`;
+
+    const degMap = calcDegradation(stints);
+    const overallDeg = Object.values(degMap).filter(v => v != null);
+    const avgDeg = overallDeg.length ? (overallDeg.reduce((s,x)=>s+x,0) / overallDeg.length) : 0;
+    $('#degRate').innerHTML = `${(avgDeg*100).toFixed(2)}<small>%/lap</small>`;
+    $('#degRateDetail').textContent = `lap time loss per lap`;
+
+    // ============ COMPOUND CARDS ============
+    const formatLife = (arr) => {
+      const lengths = arr.map(s => s.endLap - s.startLap + 1);
+      return lengths.length ? `${Math.round(lengths.reduce((s,x)=>s+x,0)/lengths.length)} laps` : '—';
+    };
+    const compoundStints = { soft: [], medium: [], hard: [] };
+    Object.values(stints).flat().forEach(st => {
+      if (compoundStints[st.compound]) compoundStints[st.compound].push(st);
+    });
+    $('#softLife').textContent = formatLife(compoundStints.soft);
+    $('#medLife').textContent  = formatLife(compoundStints.medium);
+    $('#hardLife').textContent = formatLife(compoundStints.hard);
+    const fmtDeg = v => v != null ? `+${(v*1000).toFixed(0)}ms/lap` : '—';
+    $('#softDeg').textContent = fmtDeg(degMap.soft);
+    $('#medDeg').textContent  = fmtDeg(degMap.medium);
+    $('#hardDeg').textContent = fmtDeg(degMap.hard);
+
+    // ============ STINT TIMELINE ============
+    renderStintTimeline(stints, totalLaps, carMap, racePits);
+
+    // ============ WEAR LEADERBOARD ============
+    renderWearLeaderboard(latest, carMap, stints);
+
+    // ============ ADVISOR ============
+    renderAdvisor(latest, carMap, stints, alarms, current, totalLaps, currentLap);
+  } catch (e) {
+    console.error('[F1 MES] renderTire error:', e);
+    $('#stintWrap').innerHTML = `<div class="err-banner">Tire data error: ${e.message}</div>`;
+  }
+}
+
+function renderStintTimeline(stints, totalLaps, carMap, racePits) {
+  const entries = Object.entries(stints)
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (!entries.length) {
+    $('#stintWrap').innerHTML = `<div class="empty">No stint data</div>`;
+    return;
+  }
+
+  const pitsByCarLap = {};
+  racePits.forEach(p => {
+    const k = p.Car_ID;
+    (pitsByCarLap[k] = pitsByCarLap[k] || []).push({
+      lap: parseInt(p.Lap_In) || 0,
+      time: parseFloat(p.Pit_Time_Sec) || 0,
+      type: p.Stop_Type || 'Planned',
+    });
+  });
+
+  const rows = entries.map(([carId, carStints]) => {
+    const car = carMap[carId] || {};
+    const color = colorFor(carId);
+    const stintHtml = carStints.map(st => {
+      const laps = st.endLap - st.startLap + 1;
+      const widthPct = (laps / totalLaps) * 100;
+      const avg = st.lapTimes.length
+        ? (st.lapTimes.reduce((s,x)=>s+x,0)/st.lapTimes.length).toFixed(2)
+        : '—';
+      return `<div class="stint ${st.compound}" style="width:${widthPct}%;"
+                   title="${st.compound.toUpperCase()} · L${st.startLap}–${st.endLap} · ${laps} laps · avg ${avg}s">
+        ${laps >= 4 ? st.compound.charAt(0).toUpperCase() + ' · ' + laps + 'L' : (laps >= 2 ? laps + 'L' : '')}
+      </div>`;
+    }).join('');
+
+    const pits = pitsByCarLap[carId] || [];
+    const pitMarkers = pits.map(p => {
+      const xPct = (p.lap / totalLaps) * 100;
+      return `<div class="pit-marker" style="left:calc(${xPct}% - 10px)">
+        <span class="pit-marker-label">P${p.lap}</span>
+      </div>`;
+    }).join('');
+
+    return `
+      <div class="strategy-row">
+        <div class="strategy-driver" style="--c:${color}">
+          <div class="car-color"></div>
+          <div>
+            <div class="strategy-driver-name">${car.Driver_Name || carId}</div>
+            <div class="strategy-driver-team">${car.Team_Name || '—'}</div>
+          </div>
+        </div>
+        <div class="strategy-bar">
+          ${stintHtml}
+          ${pitMarkers}
+        </div>
+      </div>`;
+  }).join('');
+
+  // Axis
+  const axisMarks = [0, 0.25, 0.5, 0.75, 1].map(f =>
+    `<span>L${Math.round(f * totalLaps)}</span>`
+  ).join('');
+
+  $('#stintWrap').innerHTML = `
+    <div class="strategy-timeline">${rows}</div>
+    <div class="strategy-axis">
+      <span></span>
+      <div class="strategy-axis-scale">${axisMarks}</div>
+    </div>`;
+}
+
+function renderWearLeaderboard(latest, carMap, stints) {
+  const items = Object.values(latest).map(t => {
+    const wear = parseFloat(t.Tire_Wear_Pct) || 0; // 100 = fresh
+    const car = carMap[t.Car_ID] || {};
+    const carStints = stints[t.Car_ID] || [];
+    const currentStint = carStints[carStints.length - 1];
+    const compound = currentStint ? currentStint.compound : normalizeCompound(t.Tire_Compound);
+    const age = currentStint ? (parseInt(t.Lap_Number) - currentStint.startLap + 1) : 0;
+    return {
+      carId: t.Car_ID,
+      driver: car.Driver_Name || t.Car_ID,
+      team: car.Team_Name || '',
+      wear,
+      compound,
+      age,
+      lap: parseInt(t.Lap_Number) || 0,
+    };
+  }).sort((a, b) => a.wear - b.wear); // 磨最多 (wear最低) 在前
+
+  if (!items.length) {
+    $('#wearWrap').innerHTML = `<div class="empty">No wear data</div>`;
+    return;
+  }
+
+  $('#wearWrap').innerHTML = `<div class="wear-leaderboard">${
+    items.map((it, idx) => {
+      const cls = it.wear < 30 ? 'crit' : it.wear < 50 ? 'warn' : '';
+      const wearPct = Math.max(0, Math.min(100, 100 - it.wear)); // 用過多少
+      return `
+        <div class="wear-row ${cls}">
+          <div class="wear-pos">${idx + 1}</div>
+          <div class="wear-driver">
+            ${it.driver}
+            <small>
+              <span class="compound-badge ${it.compound}" style="padding:1px 6px;font-size:8px;">${it.compound}</span>
+              AGE ${it.age}L · LAP ${it.lap}
+            </small>
+          </div>
+          <div class="wear-visual" data-label="${wearPct.toFixed(0)}% used" style="--w:${wearPct}%"></div>
+          <div class="wear-value ${cls}">${it.wear.toFixed(0)}%</div>
+        </div>`;
+    }).join('')
+  }</div>`;
+}
+
+function renderAdvisor(latest, carMap, stints, alarms, raceInfo, totalLaps, currentLap) {
+  const tips = [];
+  const remainingLaps = totalLaps - currentLap;
+
+  // 1. Pit window 建議 (低胎齡壽命 + 還有時間)
+  Object.values(latest).forEach(t => {
+    const wear = parseFloat(t.Tire_Wear_Pct) || 100;
+    const car = carMap[t.Car_ID] || {};
+    if (wear < 35 && remainingLaps > 5) {
+      tips.push({
+        icon: '!', color: 'var(--f1-bright)',
+        kind: 'PIT NOW',
+        msg: `<strong>PIT NOW · ${car.Driver_Name || t.Car_ID}</strong>輪胎剩 ${wear.toFixed(0)}% 壽命、剩 ${remainingLaps} 圈。再撐會跑進「懸崖區」，建議下一圈進站換 Hard。`
+      });
+    } else if (wear < 50 && remainingLaps > 10) {
+      tips.push({
+        icon: '▼', color: 'var(--yellow)',
+        kind: 'WINDOW OPEN',
+        msg: `<strong>WINDOW OPEN · ${car.Driver_Name || t.Car_ID}</strong>胎況 ${wear.toFixed(0)}%，進入進站窗口。可考慮 Undercut 前車或等 Safety Car。`
+      });
+    }
+  });
+
+  // 2. Overheating 建議
+  Object.values(latest).forEach(t => {
+    const tireTemp = parseFloat(t.Tire_Temp_C) || 0;
+    const car = carMap[t.Car_ID] || {};
+    const threshold = parseFloat(car.Threshold_Tire_Temp) || 110;
+    if (tireTemp > threshold) {
+      tips.push({
+        icon: '🔥', color: 'var(--f1-bright)',
+        kind: 'OVERHEAT',
+        msg: `<strong>TIRE OVERHEAT · ${car.Driver_Name || t.Car_ID}</strong>胎溫 ${tireTemp.toFixed(0)}°C 超過 ${threshold}°C 上限。立即降壓、減少轉彎激烈度、讓輪胎冷卻 2-3 圈。`
+      });
+    }
+  });
+
+  // 3. Strategy comparison
+  const stintsByCompound = { soft: 0, medium: 0, hard: 0 };
+  Object.values(stints).flat().forEach(st => {
+    if (stintsByCompound[st.compound] !== undefined) stintsByCompound[st.compound]++;
+  });
+  const dominant = Object.entries(stintsByCompound).sort((a,b) => b[1]-a[1])[0];
+  if (dominant && dominant[1] > 0) {
+    const compoundName = { soft: 'Soft', medium: 'Medium', hard: 'Hard' }[dominant[0]];
+    tips.push({
+      icon: '✓', color: 'var(--cyan)',
+      kind: 'FLEET TREND',
+      msg: `<strong>FLEET TREND</strong>車隊主流選擇為 ${compoundName}（${dominant[1]} 個 stint）。若你採用不同胎型，可能在車流中建立差異化優勢。`
+    });
+  }
+
+  // 4. Alarm-derived tips
+  alarms.filter(a => (a.Alarm_Type||'').includes('Tire') && (a.Is_Acknowledged||'No') === 'No')
+    .slice(0, 2)
+    .forEach(a => {
+      const car = carMap[a.Car_ID] || {};
+      tips.push({
+        icon: '⚠', color: 'var(--yellow)',
+        kind: 'ACTIVE ALARM',
+        msg: `<strong>ACTIVE ALARM · ${car.Driver_Name || a.Car_ID}</strong>${a.Description || a.Alarm_Type}（實際 ${a.Parameter_Value} / 閾值 ${a.Threshold_Value}）`
+      });
+    });
+
+  // 5. 若沒有任何問題，顯示穩定訊息
+  if (!tips.length) {
+    tips.push({
+      icon: '✓', color: 'var(--green)',
+      kind: 'STABLE',
+      msg: `<strong>ALL SYSTEMS NOMINAL</strong>所有車輛胎況健康，無過熱或急需進站的情況。維持當前策略。`
+    });
+  }
+
+  $('#advisorItems').innerHTML = tips.slice(0, 6).map(t => `
+    <div class="advisor-item" style="--c:${t.color}">
+      <div class="advisor-icon">${t.icon}</div>
+      <div class="advisor-msg">${t.msg}</div>
+    </div>
+  `).join('');
+}
+
+/* ---------- Scenario Simulator ---------- */
+const SCENARIOS = {
+  sc: {
+    title: 'Safety Car Deployed',
+    body: `
+      <strong>建議行動</strong>
+      <ul>
+        <li><b>立刻進站</b> — 進站時間損失僅約一半（~15s vs 正常 22s）</li>
+        <li>所有處於 pit window 內的車輛應同時進站</li>
+        <li>換 Medium 或 Hard（剩餘圈數評估）</li>
+        <li>注意 pit lane 擁擠風險 — 排在隊伍後面的車反而可能失位</li>
+        <li>SC 解除前最後一圈全力加熱輪胎</li>
+      </ul>
+    `
+  },
+  rain: {
+    title: 'Sudden Rain · Track Wet',
+    body: `
+      <strong>建議行動</strong>
+      <ul>
+        <li>輕雨 → 立即換 <b>Intermediate</b>（中性胎）</li>
+        <li>大雨 → 直接換 <b>Full Wet</b></li>
+        <li>第一批進站的車通常得利（track position）</li>
+        <li>若剩 5 圈以內可能賭不進站，等雨停但風險極高</li>
+        <li>Inter 工作溫度窗口窄，圈數到了要立刻再決策</li>
+      </ul>
+    `
+  },
+  puncture: {
+    title: 'Puncture / Tire Failure',
+    body: `
+      <strong>緊急反應</strong>
+      <ul>
+        <li><b>立刻進站</b> — 不要繼續跑，底盤損傷風險高</li>
+        <li>檢查前翼、底板是否因碎片損傷</li>
+        <li>裝剩餘壽命最長的可用胎組（通常是 Hard）</li>
+        <li>若在 lap 1-5 發生，策略可能變成「長一停」</li>
+        <li>通報控制塔：確認胎屑是否需要黃旗清理</li>
+      </ul>
+    `
+  },
+  vsc: {
+    title: 'Virtual Safety Car',
+    body: `
+      <strong>建議行動</strong>
+      <ul>
+        <li>時間損失約為 SC 的 60-70%（~10-12s）</li>
+        <li>對於計畫進站的車是「半免費進站」</li>
+        <li>VSC 下車速限制約 60% 正常速度</li>
+        <li>若胎況尚可，可以不進站保住賽道位置</li>
+        <li>結束前 1 圈全力熱胎，避免 VSC 解除時脫離抓地</li>
+      </ul>
+    `
+  },
+};
+
+function wireScenarios() {
+  $$('.scenario-btn').forEach(btn => {
+    btn.onclick = () => {
+      $$('.scenario-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const s = SCENARIOS[btn.dataset.scenario];
+      if (s) {
+        $('#scenarioOutput').innerHTML = `
+          <div style="font-family:var(--display);font-weight:700;font-size:14px;margin-bottom:10px;letter-spacing:0.05em;">
+            ${s.title}
+          </div>
+          ${s.body}`;
+      }
+    };
+  });
+}
+
+/* ---------- TAB SWITCHING ---------- */
+function switchTab(name) {
+  $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
+}
+$$('.tab').forEach(btn => {
+  btn.onclick = () => switchTab(btn.dataset.tab);
+});
+wireScenarios();
+
+/* ---------- MAIN REFRESH LOOP ---------- */
+let refreshTimer = null;
+async function refreshAll() {
+  setLive('stale', 'SYNC · ' + fmtTime(new Date()));
+  try {
+    await Promise.all([
+      renderOverview(),
+      renderTelemetry(),
+      renderTrends(),
+      renderComponents(),
+      renderTire(),
+    ]);
+    setLive('ok', 'LIVE · ' + fmtTime(new Date()));
+  } catch (e) {
+    setLive('err', 'ERROR · ' + fmtTime(new Date()));
+  }
+}
+function startLoop() {
+  if (refreshTimer) clearInterval(refreshTimer);
+  refreshAll();
+  refreshTimer = setInterval(refreshAll, CONFIG.refreshSec * 1000);
+}
+
+/* ---------- CONFIG PANEL ---------- */
+$('#configBtn').onclick = () => {
+  $('#configPanel').classList.toggle('open');
+  $('#refreshInput').value = CONFIG.refreshSec;
+};
+$('#saveConfig').onclick = () => {
+  CONFIG.refreshSec = Math.max(5, parseInt($('#refreshInput').value) || 15);
+  $('#configPanel').classList.remove('open');
+  startLoop();
+};
+
+/* ---------- BOOT ---------- */
+startLoop();
+</script>
+</body>
+</html>
